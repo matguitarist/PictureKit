@@ -1,5 +1,14 @@
 # Fix log
 
+## 2026-12-09 Trimming black bars ate a logo's clear margins
+
+Symptom: `trimmingDarkBorders()` cropped the transparent margins off a logo or any picture with clear edges, as if
+they were black bars.
+Cause: it drew the picture into a premultiplied RGBA bitmap and looked only at red, green and blue: a clear pixel is
+(0, 0, 0, 0) there, so it read as black.
+Fix: `isDark` needs the pixel at least half opaque, and compares its color against the threshold scaled by alpha.
+Rule: When testing pixel colors in a premultiplied bitmap, look at alpha first: a clear pixel's color is all zeros.
+
 ## 2026-12-09 A schematic with text was offered for shrinking
 
 Symptom: `ScannedPDF.hasText` said false, and `isWorthShrinking` true, for PDFs whose fonts sit on the Pages node

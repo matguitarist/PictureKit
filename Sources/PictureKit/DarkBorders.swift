@@ -2,7 +2,8 @@ import CoreGraphics
 
 extension CGImage {
     /// The picture without the dark bars along its edges (the black borders many screenshots and videos are captured
-    /// with), up to a fifth of it a side, so dark art itself isn't eaten. Itself when there are none.
+    /// with), up to a fifth of it a side, so dark art itself isn't eaten. Clear edges aren't dark bars: a logo's
+    /// transparent margins stay. Itself when there are none.
     public func trimmingDarkBorders() -> CGImage {
         let (w, h) = (width, height)
         guard w > 8, h > 8,
@@ -12,9 +13,13 @@ extension CGImage {
         context.draw(self, in: CGRect(x: 0, y: 0, width: w, height: h))
         let pixels = data.bindMemory(to: UInt8.self, capacity: w * h * 4)
         // Rows are top first in the bitmap.
+        // A clear pixel is (0, 0, 0, 0) here, black to look at but not a bar: it must be mostly opaque, and its
+        // color is compared before premultiplying.
         func isDark(_ x: Int, _ y: Int) -> Bool {
             let i = (y * w + x) * 4
-            return pixels[i] < 28 && pixels[i + 1] < 28 && pixels[i + 2] < 28
+            let alpha = Int(pixels[i + 3])
+            guard alpha >= 128 else { return false }
+            return (0..<3).allSatisfy { Int(pixels[i + $0]) * 255 < 28 * alpha }
         }
         // A line counts as a bar when nearly all of it is dark, allowing a stray pixel or two of noise.
         func columnIsBar(_ x: Int) -> Bool { (0..<h).count { isDark(x, $0) } >= h * 98 / 100 }

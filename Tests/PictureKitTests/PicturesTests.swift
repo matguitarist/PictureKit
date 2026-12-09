@@ -84,3 +84,17 @@ import UniformTypeIdentifiers
     let plain = Samples.flat(width: 100, height: 100, gray: 0.6)
     #expect(plain.trimmingDarkBorders().width == 100)
 }
+
+@Test func clearEdgesAreNotDarkBars() {
+    // A logo with clear margins: nothing to trim, the margins are part of how it's laid out.
+    let context = CGContext(data: nil, width: 400, height: 200, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    context.setFillColor(CGColor(red: 0.9, green: 0.4, blue: 0.6, alpha: 1))
+    context.fill(CGRect(x: 40, y: 0, width: 320, height: 200))
+    let logo = context.makeImage()!
+    #expect(logo.trimmingDarkBorders().width == 400)
+    // Black bars that are really there still go.
+    context.setFillColor(CGColor(gray: 0, alpha: 1))
+    context.fill(CGRect(x: 0, y: 0, width: 40, height: 200))
+    #expect(context.makeImage()!.trimmingDarkBorders().width == 360)
+}
