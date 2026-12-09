@@ -28,7 +28,8 @@ public enum ScannedPDF {
         return allowText || !hasText(document)
     }
 
-    /// Whether any page uses a font, the sign of text a reader can select and search.
+    /// Whether any page uses a font, the sign of text a reader can select and search: in its own resources, those it
+    /// inherits from the page tree, or those of a form it draws.
     public static func hasText(_ url: URL) -> Bool {
         CGPDFDocument(url as CFURL).map(hasText) ?? false
     }
@@ -36,15 +37,48 @@ public enum ScannedPDF {
     static func hasText(_ document: CGPDFDocument) -> Bool {
         guard document.numberOfPages > 0 else { return false }
         for number in 1...document.numberOfPages {
-            guard let dictionary = document.page(at: number)?.dictionary else { continue }
-            var resources: CGPDFDictionaryRef?
-            var fonts: CGPDFDictionaryRef?
-            if CGPDFDictionaryGetDictionary(dictionary, "Resources", &resources), let resources,
-               CGPDFDictionaryGetDictionary(resources, "Font", &fonts), let fonts, CGPDFDictionaryGetCount(fonts) > 0 {
-                return true
-            }
+            guard let page = document.page(at: number)?.dictionary, let resources = resources(of: page) else { continue }
+            var seen = Set<CGPDFDictionaryRef>()
+            if usesFont(resources, seen: &seen) { return true }
         }
         return false
+    }
+
+    /// A page's resources: its own, or, when it has none, those of the nearest Pages node above it, which it inherits.
+    static func resources(of page: CGPDFDictionaryRef) -> CGPDFDictionaryRef? {
+        var node = page
+        // A page tree is never this deep; a broken one that loops ends here.
+        for _ in 0..<64 {
+            var resources: CGPDFDictionaryRef?
+            if CGPDFDictionaryGetDictionary(node, "Resources", &resources), let resources { return resources }
+            var parent: CGPDFDictionaryRef?
+            guard CGPDFDictionaryGetDictionary(node, "Parent", &parent), let parent else { return nil }
+            node = parent
+        }
+        return nil
+    }
+
+    /// Whether resources name a font, themselves or in a form (a Form XObject, which has resources of its own)
+    /// they draw. `seen` keeps a form that draws itself from looping.
+    static func usesFont(_ resources: CGPDFDictionaryRef, seen: inout Set<CGPDFDictionaryRef>) -> Bool {
+        guard seen.insert(resources).inserted, seen.count < 1000 else { return false }
+        var fonts: CGPDFDictionaryRef?
+        if CGPDFDictionaryGetDictionary(resources, "Font", &fonts), let fonts, CGPDFDictionaryGetCount(fonts) > 0 { return true }
+        var objects: CGPDFDictionaryRef?
+        guard CGPDFDictionaryGetDictionary(resources, "XObject", &objects), let objects else { return false }
+        var forms: [CGPDFDictionaryRef] = []
+        CGPDFDictionaryApplyBlock(objects, { _, object, _ in
+            var stream: CGPDFStreamRef?
+            var subtype: UnsafePointer<CChar>?
+            var formResources: CGPDFDictionaryRef?
+            if CGPDFObjectGetValue(object, .stream, &stream), let stream, let dictionary = CGPDFStreamGetDictionary(stream),
+               CGPDFDictionaryGetName(dictionary, "Subtype", &subtype), let subtype, String(cString: subtype) == "Form",
+               CGPDFDictionaryGetDictionary(dictionary, "Resources", &formResources), let formResources {
+                forms.append(formResources)
+            }
+            return true
+        }, nil)
+        return forms.contains { usesFont($0, seen: &seen) }
     }
 
     /// Redraws each page at `dpi` as a JPEG. The new file replaces the old one (which goes per `original`; `.keep`

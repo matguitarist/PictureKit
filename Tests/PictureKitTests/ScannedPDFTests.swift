@@ -69,3 +69,66 @@ private func scannedPDF(_ url: URL, pixels: Int, userPassword: String? = nil, ow
     #expect(!ScannedPDF.shrink(broken, original: .delete))
     #expect(PictureFile.hasAttribute(ScannedPDF.checkedAttribute, broken))
 }
+
+
+/// A PDF written by hand, for structures CGContext doesn't write: resources on the page tree, fonts in forms.
+private func handWrittenPDF(_ url: URL, _ objects: [String]) throws {
+    var pdf = "%PDF-1.4\n"
+    var offsets: [Int] = []
+    for (index, object) in objects.enumerated() {
+        offsets.append(pdf.utf8.count)
+        pdf += "\(index + 1) 0 obj\n\(object)\nendobj\n"
+    }
+    let xref = pdf.utf8.count
+    pdf += "xref\n0 \(objects.count + 1)\n0000000000 65535 f \n"
+    for offset in offsets { pdf += String(format: "%010d 00000 n \n", offset) }
+    pdf += "trailer\n<< /Size \(objects.count + 1) /Root 1 0 R >>\nstartxref\n\(xref)\n%%EOF\n"
+    try Data(pdf.utf8).write(to: url)
+}
+
+private func stream(_ dictionary: String, _ content: String) -> String {
+    "<< \(dictionary) /Length \(content.utf8.count) >>\nstream\n\(content)\nendstream"
+}
+
+private let helvetica = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
+
+@Test func aFontInheritedFromThePageTreeIsText() throws {
+    let url = Samples.folder().appending(path: "inherited.pdf")
+    try handWrittenPDF(url, [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 /Resources << /Font << /F1 4 0 R >> >> >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R >>",
+        helvetica,
+        stream("", "BT /F1 24 Tf 72 700 Td (U2 PMIC) Tj ET"),
+    ])
+    #expect(CGPDFDocument(url as CFURL)?.numberOfPages == 1)
+    #expect(ScannedPDF.hasText(url))
+}
+
+@Test func aFontInsideAFormIsText() throws {
+    let url = Samples.folder().appending(path: "form.pdf")
+    try handWrittenPDF(url, [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /X1 6 0 R >> >> /Contents 5 0 R >>",
+        helvetica,
+        stream("", "/X1 Do"),
+        stream("/Type /XObject /Subtype /Form /BBox [0 0 612 792] /Resources << /XObject << /X2 7 0 R >> >>", "/X2 Do"),
+        stream("/Type /XObject /Subtype /Form /BBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >>", "BT /F1 24 Tf 72 700 Td (U2) Tj ET"),
+    ])
+    #expect(CGPDFDocument(url as CFURL)?.numberOfPages == 1)
+    #expect(ScannedPDF.hasText(url))
+}
+
+@Test func aFormThatDrawsItselfIsNotTextAndEnds() throws {
+    let url = Samples.folder().appending(path: "loop.pdf")
+    try handWrittenPDF(url, [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /X1 5 0 R >> >> /Contents 4 0 R >>",
+        stream("", "/X1 Do"),
+        stream("/Type /XObject /Subtype /Form /BBox [0 0 612 792] /Resources << /XObject << /X1 5 0 R >> >>", "0 0 m 1 1 l S"),
+    ])
+    #expect(CGPDFDocument(url as CFURL)?.numberOfPages == 1)
+    #expect(!ScannedPDF.hasText(url))
+}

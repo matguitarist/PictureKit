@@ -1,5 +1,17 @@
 # Fix log
 
+## 2026-12-09 A schematic with text was offered for shrinking
+
+Symptom: `ScannedPDF.hasText` said false, and `isWorthShrinking` true, for PDFs whose fonts sit on the Pages node
+above the page (common in files from older writers) or inside a form the page draws (stamped or merged pages), so
+shrinking would have turned their searchable text into pictures.
+Cause: it only looked at the `Font` dictionary in the page's own `Resources`. PDF pages inherit `Resources` from
+their parents, and a Form XObject has resources of its own.
+Fix: `ScannedPDF.resources(of:)` walks up `Parent` to the nearest `Resources`; `usesFont` also looks in every
+Form XObject those resources name, and the forms they name, remembering the ones seen so a form drawing itself ends.
+Rule: When reading a PDF's structure by hand, follow inheritance (`Resources`, `MediaBox`, `Rotate` come from the
+page tree) and nested forms, with a guard against loops; or ask CGPDF / PDFKit for the resolved value.
+
 ## 2026-12-09 A replaced cover came back as the old one
 
 Symptom: after `PictureCache.forget` for a cover replaced at the same path, a grid could still show the old cover;

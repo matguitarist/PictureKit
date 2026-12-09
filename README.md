@@ -83,7 +83,7 @@ for pdf in manuals where ScannedPDF.isWorthShrinking(pdf) {
 }
 ```
 
-A PDF with text in it (fonts on a page: a schematic, a datasheet, a scan with a searchable text layer) is never worth
+A PDF with text in it (fonts on a page, inherited from the page tree or in a form it draws: a schematic, a datasheet, a scan with a searchable text layer) is never worth
 shrinking unless you pass `allowText: true`: redrawn as pictures, its text couldn't be searched. A file that can't be
 read, has a password (it would come out as white pages, or lose its limits), didn't get smaller or couldn't be
 put in place is marked, so it isn't tried again. The shrunk file takes the original's place with `replaceItemAt`, so it
