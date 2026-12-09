@@ -129,7 +129,9 @@ await PictureCache.shared.prefetch(sources, .longSide(512))
 ```
 
 When a file is replaced at the same path, call `PictureCache.shared.forget(.file(url))`: it forgets every size and
-every picture made from it with `applying`, and every view showing them loads them again.
+every picture made from it with `applying`, and every view showing them loads them again. A decode of it still under
+way then is never cached, so the old picture can't come back. The same picture asked for by many views at once is
+decoded once, and the cache lets go of what it knew about pictures it evicted.
 
 ## Testing pictures in an app
 

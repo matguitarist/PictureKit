@@ -1,5 +1,16 @@
 # Fix log
 
+## 2026-12-09 A replaced cover came back as the old one
+
+Symptom: after `PictureCache.forget` for a cover replaced at the same path, a grid could still show the old cover;
+a grid of the same picture decoded it once per cell; the cache's key list only ever grew.
+Cause: `image(_:_:)` cached its decode when it finished, without checking whether `forget` ran meanwhile; nothing
+shared a decode under way; keys were only dropped by `forget`, never when NSCache evicted an entry.
+Fix: decodes under way are listed per key and shared; `forget` and `removeAll` drop them, and a decode no longer
+listed isn't cached. An NSCache delegate reports evictions, under a lock of its own, and their keys are let go.
+Rule: A cache filled asynchronously must check, when the result lands, that nothing invalidated it while it ran;
+any index kept beside an NSCache must hear its evictions.
+
 ## 2026-12-09 A password-protected manual became white pages
 
 Symptom: `ScannedPDF.shrink` on a PDF locked with a password wrote a smaller PDF of blank white pages over it and

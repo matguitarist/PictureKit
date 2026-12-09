@@ -31,3 +31,59 @@ import Testing
 @Test func sizesStepBy256() {
     #expect(PictureCache.step(1) == 256 && PictureCache.step(256) == 256 && PictureCache.step(257) == 512)
 }
+
+/// A decode that waits for the test to let it finish, and counts how often it ran.
+private final class Gate: @unchecked Sendable {
+    let started = DispatchSemaphore(value: 0)
+    let release = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var count = 0
+    var decodes: Int { lock.withLock { count } }
+
+    func source(_ id: String) -> PictureSource {
+        PictureSource(id: id) { side in
+            self.lock.withLock { self.count += 1 }
+            self.started.signal()
+            self.release.wait()
+            return Samples.flat(width: side, height: side)
+        }
+    }
+
+    func blockUntilStarted() { started.wait() }
+    func waitUntilStarted() async { await Task.detached { self.blockUntilStarted() }.value }
+}
+
+@Test func aPictureForgottenWhileDecodingIsNotCachedStale() async throws {
+    let gate = Gate()
+    let cache = PictureCache()
+    let source = gate.source("cover-1")
+    let loading = Task { await cache.image(source, maxPixels: 256) }
+    await gate.waitUntilStarted()
+    cache.forget(source)          // the file was replaced while the old one was being decoded
+    gate.release.signal()
+    _ = await loading.value
+    #expect(cache.cached(source, maxPixels: 256) == nil)
+}
+
+@Test func theSamePictureAskedManyTimesAtOnceIsDecodedOnce() async throws {
+    let gate = Gate()
+    let cache = PictureCache()
+    let source = gate.source("cover-2")
+    let loads = (0..<6).map { _ in Task { await cache.image(source, maxPixels: 256) } }
+    await gate.waitUntilStarted()
+    try await Task.sleep(for: .milliseconds(100))   // let the other requests arrive
+    for _ in 0..<6 { gate.release.signal() }
+    for load in loads { #expect(await load.value != nil) }
+    #expect(gate.decodes == 1)
+}
+
+@Test func keysOfEvictedPicturesAreLetGo() async throws {
+    let cache = PictureCache(memoryLimit: 3 * 256 * 256 * 4)
+    for number in 0..<40 {
+        let source = PictureSource(id: "cover-\(number)") { side in Samples.flat(width: side, height: side) }
+        _ = await cache.image(source, maxPixels: 256)
+    }
+    #expect(cache.trackedKeyCount < 40)
+    cache.removeAll()
+    #expect(cache.trackedKeyCount == 0)
+}
