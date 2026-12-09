@@ -13,14 +13,16 @@ public enum ScannedPDF {
     /// Scans heavier than this per page are worth redoing: a cartridge-era manual is 50–80 KB a page.
     public static let heavyBytesPerPage = 150_000
 
-    /// Whether a PDF is a heavy scan not tried yet. A PDF with text in it (fonts on any page: a schematic, a datasheet,
+    /// Whether a PDF is a heavy scan not tried yet. A PDF with a password (to open it, or only to limit printing and
+    /// copying) isn't: redrawn, a locked one would come out as white pages and a restricted one would lose its
+    /// limits. A PDF with text in it (fonts on any page: a schematic, a datasheet,
     /// a scan with a searchable text layer) isn't, since redrawing it as pictures would lose that text; pass
     /// `allowText` to shrink those too. `alsoChecked` and `alsoCreators` take an app's own older marks.
     public static func isWorthShrinking(_ url: URL, allowText: Bool = false, alsoChecked: [String] = [], alsoCreators: [String] = []) -> Bool {
         guard url.pathExtension.lowercased() == "pdf",
               !([checkedAttribute] + alsoChecked).contains(where: { PictureFile.hasAttribute($0, url) }),
               let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize,
-              let document = CGPDFDocument(url as CFURL), document.numberOfPages > 0,
+              let document = CGPDFDocument(url as CFURL), !document.isEncrypted, document.numberOfPages > 0,
               !([creator] + alsoCreators).contains(Self.creator(of: document) ?? ""),
               size / document.numberOfPages > heavyBytesPerPage else { return false }
         return allowText || !hasText(document)
@@ -45,14 +47,18 @@ public enum ScannedPDF {
         return false
     }
 
-    /// Redraws each page at `dpi` as a JPEG. The new file replaces the old one (which goes per `original`) only when
-    /// it's at most `keepBelow` of its size; otherwise the PDF is marked as tried. Returns whether it was replaced.
+    /// Redraws each page at `dpi` as a JPEG. The new file replaces the old one (which goes per `original`; `.keep`
+    /// keeps it beside as `<name>.original.pdf`) only when it's at most `keepBelow` of its size; otherwise, and for a
+    /// PDF that can't be read or has a password, the PDF is marked as tried. Returns whether it was replaced.
     @discardableResult
     public static func shrink(_ url: URL, dpi: Double = 150, quality: Double = 0.7, keepBelow: Double = 0.6,
                               original: Disposal = .trash) -> Bool {
         let fileManager = FileManager.default
-        guard let document = CGPDFDocument(url as CFURL), document.numberOfPages > 0,
-              let before = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize else { return false }
+        guard let document = CGPDFDocument(url as CFURL), !document.isEncrypted, document.numberOfPages > 0,
+              let before = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize else {
+            if fileManager.fileExists(atPath: url.path) { PictureFile.mark(url, attribute: checkedAttribute) }
+            return false
+        }
         let temporary = url.deletingLastPathComponent().appending(path: ".\(UUID().uuidString).pdf")
         defer { try? fileManager.removeItem(at: temporary) }
         guard redraw(document, to: temporary, dpi: dpi, quality: quality),
@@ -61,14 +67,19 @@ public enum ScannedPDF {
             PictureFile.mark(url, attribute: checkedAttribute)
             return false
         }
+        // Swapped in whole: the original is let go only once the new file is in its place.
+        let replaced: Bool
         if original == .keep {
             let kept = url.deletingPathExtension().appendingPathExtension("original.pdf")
-            guard (try? fileManager.moveItem(at: url, to: kept)) != nil else { return false }
+            replaced = !fileManager.fileExists(atPath: kept.path)
+                && (try? fileManager.replaceItemAt(url, withItemAt: temporary, backupItemName: kept.lastPathComponent,
+                                                  options: .withoutDeletingBackupItem)) != nil
         } else {
-            original.apply(to: url)
-            guard !fileManager.fileExists(atPath: url.path) else { return false }
+            replaced = (try? original.replace(url, with: temporary)) != nil
         }
-        return (try? fileManager.moveItem(at: temporary, to: url)) != nil
+        // A folder that can't take the new file would refuse it every time.
+        if !replaced { PictureFile.mark(url, attribute: checkedAttribute) }
+        return replaced
     }
 
     static func redraw(_ document: CGPDFDocument, to destination: URL, dpi: Double, quality: Double) -> Bool {

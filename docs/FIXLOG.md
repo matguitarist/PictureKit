@@ -1,5 +1,16 @@
 # Fix log
 
+## 2026-12-09 A password-protected manual became white pages
+
+Symptom: `ScannedPDF.shrink` on a PDF locked with a password wrote a smaller PDF of blank white pages over it and
+returned true; a PDF that couldn't be read was offered again on every pass; a failed swap could leave no PDF at all.
+Cause: `CGPDFDocument` opens a locked PDF but draws its pages empty, and nothing checked `isEncrypted`. Unreadable
+files returned before the "tried" mark. The original was disposed of, then the redrawn file moved in.
+Fix: `isWorthShrinking` and `shrink` refuse encrypted PDFs; every refusal and failed swap marks the file; the new
+file is swapped in with `replaceItemAt` (`Disposal.replace`), the original kept beside with `.keep`.
+Rule: Before redrawing a document, check that it can really be drawn (not locked, not restricted); mark every file a
+batch job gives up on, or it will be retried forever.
+
 ## 2026-12-09 A cover that failed to save left no cover at all
 
 Symptom: `PictureFile.store` threw (here, a locked `.heic` where the new one would go) and the older `.png` was

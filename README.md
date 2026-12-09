@@ -85,7 +85,9 @@ for pdf in manuals where ScannedPDF.isWorthShrinking(pdf) {
 
 A PDF with text in it (fonts on a page: a schematic, a datasheet, a scan with a searchable text layer) is never worth
 shrinking unless you pass `allowText: true`: redrawn as pictures, its text couldn't be searched. A file that can't be
-read or didn't get smaller is marked, so it isn't tried again.
+read, has a password (it would come out as white pages, or lose its limits), didn't get smaller or couldn't be
+put in place is marked, so it isn't tried again. The shrunk file takes the original's place with `replaceItemAt`, so it
+keeps its creation date, and the original is let go only once the new one is there.
 
 After a file is replaced, `URL.resourceValues` on a URL you held may still give the old size: read it from a fresh
 `URL` or `FileManager.attributesOfItem`.
