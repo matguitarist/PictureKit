@@ -16,6 +16,43 @@ public enum Disposal: Sendable, Hashable {
         case .keep: break
         }
     }
+
+    /// Puts `replacement`, a finished file in the same folder, at `url`; a file already there goes per `self`
+    /// (`.keep` overwrites it). The old file is only let go once the new one is in place, so a failure at any step
+    /// leaves one of the two whole. A trashed file is named "<name> (replaced)" in the Trash.
+    func replace(_ url: URL, with replacement: URL) throws {
+        let fileManager = FileManager.default
+        guard fileManager.fileExists(atPath: url.path) else {
+            try fileManager.moveItem(at: replacement, to: url)
+            return
+        }
+        guard self == .trash else {
+            _ = try fileManager.replaceItemAt(url, withItemAt: replacement)
+            return
+        }
+        let backup = Self.unused("\(url.deletingPathExtension().lastPathComponent) (replaced)", url.pathExtension,
+                                 in: url.deletingLastPathComponent())
+        _ = try fileManager.replaceItemAt(url, withItemAt: replacement, backupItemName: backup.lastPathComponent,
+                                          options: .withoutDeletingBackupItem)
+        // Should the Trash refuse it, it stays beside the new file: nothing the person put there is ever deleted.
+        try? fileManager.trashItem(at: backup, resultingItemURL: nil)
+    }
+
+    /// `name.ext` in `folder`, or `name 2.ext`, `name 3.ext`… the first not taken.
+    static func unused(_ name: String, _ ext: String, in folder: URL) -> URL {
+        var candidate = folder.appending(path: name).appendingPathExtension(ext)
+        var number = 2
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            candidate = folder.appending(path: "\(name) \(number)").appendingPathExtension(ext)
+            number += 1
+        }
+        return candidate
+    }
+
+    /// A hidden path beside `url` to write a file before it replaces `url`.
+    static func temporary(beside url: URL) -> URL {
+        url.deletingLastPathComponent().appending(path: ".\(UUID().uuidString).\(url.pathExtension)")
+    }
 }
 
 /// Pictures kept as files named by what they belong to, whatever their format: `Covers/<id>` is `<id>.heic` today and
@@ -50,8 +87,12 @@ public enum PictureFile {
         }
         try FileManager.default.createDirectory(at: base.deletingLastPathComponent(), withIntermediateDirectories: true)
         let destination = base.appendingPathExtension(picture.fileExtension)
-        for old in existing(base: base) where old.pathExtension != destination.pathExtension || replaced == .trash { replaced.apply(to: old) }
-        try picture.data.write(to: destination, options: .atomic)
+        // Written in full first; earlier pictures go only once it's in place.
+        let temporary = Disposal.temporary(beside: destination)
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        try picture.data.write(to: temporary)
+        try replaced.replace(destination, with: temporary)
+        for old in existing(base: base) where old.pathExtension != destination.pathExtension { replaced.apply(to: old) }
         return destination
     }
 
@@ -63,8 +104,10 @@ public enum PictureFile {
         if Pictures.info(data) != nil { return try store(data, at: base, style: style, replaced: replaced) }
         try FileManager.default.createDirectory(at: base.deletingLastPathComponent(), withIntermediateDirectories: true)
         let destination = base.appendingPathExtension(url.pathExtension.lowercased())
-        if FileManager.default.fileExists(atPath: destination.path) { replaced.apply(to: destination) }
-        try FileManager.default.copyItem(at: url, to: destination)
+        let temporary = Disposal.temporary(beside: destination)
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        try FileManager.default.copyItem(at: url, to: temporary)
+        try replaced.replace(destination, with: temporary)
         return destination
     }
 

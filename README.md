@@ -67,6 +67,9 @@ let cover = PictureFile.find(base: coversFolder.appending(path: id.uuidString))
 let photo = try Pictures.convert(pasted, to: .photo)   // photo.data, photo.width, photo.fileExtension
 ```
 
+The new file is written in full before anything at `base` goes, so a store that fails (a full disk, a locked file)
+leaves the older picture where it was. One trashed in the same format is in the Trash as "<id> (replaced)".
+
 Call these off the main thread for anything bigger than an icon.
 
 ## Shrink what's already there

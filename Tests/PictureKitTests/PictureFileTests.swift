@@ -13,6 +13,22 @@ import Testing
     #expect(PictureFile.existing(base: base) == [second] && PictureFile.find(base: base) == second)
 }
 
+@Test func aStoreThatCannotWriteKeepsTheOlderPicture() throws {
+    let folder = Samples.folder()
+    let base = folder.appending(path: "game-1")
+    let png = Samples.encode(Samples.photo(width: 400, height: 600), .png)
+    let old = try PictureFile.store(png, at: base, style: nil, replaced: .delete)
+    // A file the new one can't replace sits where it would go.
+    let blocked = base.appendingPathExtension("heic")
+    try Data("locked".utf8).write(to: blocked)
+    try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: blocked.path)
+    defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: blocked.path) }
+    #expect(throws: (any Error).self) { try PictureFile.store(png, at: base, style: .cover, replaced: .delete) }
+    #expect(FileManager.default.fileExists(atPath: old.path))
+    let leftovers = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+    #expect(leftovers == ["game-1.heic", "game-1.png"])
+}
+
 @Test func storingSomethingThatIsNotAPictureWritesNothing() {
     let base = Samples.folder().appending(path: "cover")
     #expect(throws: PictureError.unreadable) { try PictureFile.store(Data("nope".utf8), at: base, style: .cover) }
