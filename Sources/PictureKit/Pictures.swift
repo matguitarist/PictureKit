@@ -142,25 +142,32 @@ public enum Pictures {
 
     /// The picture in `style`: scaled down to its long side, turned upright, encoded in its format. The original bytes
     /// come back unchanged when they already match the style, or, with `onlyWhenSmaller`, when converting wouldn't
-    /// make them smaller. Throws for data that isn't a picture, or one too big to decode safely.
+    /// make them smaller, as long as their type has a file extension (a Windows cursor is always converted). Throws
+    /// for data that isn't a picture, or one too big to decode safely.
     public static func convert(_ data: Data, to style: PictureStyle) throws -> ConvertedPicture {
         guard data.count <= largestFile else { throw PictureError.tooLarge }
         guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
               let info = info(source) else { throw PictureError.unreadable }
         guard info.width * info.height <= largestPixels else { throw PictureError.tooLarge }
         let fits = info.isUpright && style.longSide.map { info.longSide <= $0 } ?? true
-        let original = ConvertedPicture(data: data, width: info.width, height: info.height,
-                                        type: info.type ?? style.format.type, converted: false)
-        if fits, isAlready(info, data: data, in: style) { return original }
+        // Bytes of a type with no file extension are always converted: kept, they would be named as another type.
+        let original = info.type.flatMap { hasFileExtension($0) ? $0 : nil }.map {
+            ConvertedPicture(data: data, width: info.width, height: info.height, type: $0, converted: false)
+        }
+        if fits, isAlready(info, data: data, in: style), let original { return original }
         // Converting keeps one frame: a moving GIF or PNG stays as it is.
-        if CGImageSourceGetCount(source) > 1 { return original }
+        if CGImageSourceGetCount(source) > 1, let original { return original }
 
         let side = min(style.longSide ?? info.longSide, info.longSide)
         guard let decoded = thumbnail(source, maxPixels: side), let image = inColor(decoded),
               let encoded = encode(image, as: style.format, quality: style.quality) else { throw PictureError.unreadable }
-        if style.onlyWhenSmaller, fits, encoded.count >= data.count { return original }
+        if style.onlyWhenSmaller, fits, encoded.count >= data.count, let original { return original }
         return ConvertedPicture(data: encoded, width: image.width, height: image.height, type: style.format.type, converted: true)
     }
+
+    /// Whether a type has a file extension to name a file of it: not a Windows cursor, which ImageIO reads but
+    /// UTType doesn't know.
+    static func hasFileExtension(_ type: UTType) -> Bool { type.preferredFilenameExtension != nil }
 
     /// Already in the style's format, and, for a lossy one, light enough to have been compressed: it isn't done twice.
     private static func isAlready(_ info: PictureInfo, data: Data, in style: PictureStyle) -> Bool {

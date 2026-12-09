@@ -72,7 +72,8 @@ public enum PictureFile {
     /// The first picture there for `base`.
     public static func find(base: URL) -> URL? { existing(base: base).first }
 
-    /// Writes `data` as `base` plus the extension its format takes, converted to `style` (nil writes it as it is).
+    /// Writes `data` as `base` plus the extension its format takes, converted to `style` (nil writes it as it is, or
+    /// as a lossless PNG when its format has no file extension of its own).
     /// An earlier picture at `base`, in any format, goes per `replaced` (`.keep` keeps those in another format and
     /// overwrites one in the same format). The folder is made when missing. Throws when `data` isn't a picture:
     /// nothing is written or removed then.
@@ -83,7 +84,13 @@ public enum PictureFile {
             picture = try Pictures.convert(data, to: style)
         } else {
             guard let info = Pictures.info(data) else { throw PictureError.unreadable }
-            picture = ConvertedPicture(data: data, width: info.width, height: info.height, type: info.type ?? .png, converted: false)
+            if let type = info.type, Pictures.hasFileExtension(type) {
+                picture = ConvertedPicture(data: data, width: info.width, height: info.height, type: type, converted: false)
+            } else {
+                // A type ImageIO reads but that has no file extension (a Windows cursor): kept as a lossless PNG
+                // rather than as bytes named after a type they aren't.
+                picture = try Pictures.convert(data, to: PictureStyle(format: .png, onlyWhenSmaller: false))
+            }
         }
         try FileManager.default.createDirectory(at: base.deletingLastPathComponent(), withIntermediateDirectories: true)
         let destination = base.appendingPathExtension(picture.fileExtension)

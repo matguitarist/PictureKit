@@ -1,4 +1,6 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 import Testing
 @testable import PictureKit
 
@@ -65,4 +67,28 @@ import Testing
     let copy = try PictureFile.copy(video, to: folder.appending(path: "media/game"), style: .artwork)
     let copied = try Data(contentsOf: copy)
     #expect(copy.lastPathComponent == "game.mp4" && copied == Data(repeating: 7, count: 64))
+}
+
+/// A Windows cursor: ImageIO reads it, but UTType has no type for it, so it has no file extension.
+private func cursor() -> Data {
+    let output = NSMutableData()
+    let destination = CGImageDestinationCreateWithData(output, "com.microsoft.ico" as CFString, 1, nil)!
+    CGImageDestinationAddImage(destination, Samples.photo(width: 32, height: 32, alpha: true), nil)
+    CGImageDestinationFinalize(destination)
+    var data = output as Data
+    data[2] = 2   // an icon file says 1 here, a cursor 2
+    return data
+}
+
+@Test func aPictureOfAnUnnamedTypeIsNeverStoredUnderAnotherTypesName() throws {
+    let data = cursor()
+    #expect(Pictures.info(data)?.type == nil)
+    let stored = try PictureFile.store(data, at: Samples.folder().appending(path: "pointer"), style: nil)
+    let info = try #require(Pictures.info(at: stored))
+    #expect(info.type?.preferredFilenameExtension == stored.pathExtension)
+    #expect(info.width == 32 && info.hasAlpha)
+    for style in [PictureStyle.artwork, .photo, PictureStyle(format: .png)] {
+        let converted = try Pictures.convert(data, to: style)
+        #expect(Pictures.info(converted.data)?.type == converted.type)
+    }
 }

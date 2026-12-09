@@ -1,5 +1,16 @@
 # Fix log
 
+## 2026-12-09 A cursor was stored as a .png that wasn't one
+
+Symptom: `PictureFile.store(data, at:, style: nil)` of a Windows cursor (.cur) wrote its bytes as `<id>.png`;
+`Pictures.convert` with `onlyWhenSmaller` could hand back such bytes labeled with the style's type.
+Cause: ImageIO reads types UTType has no entry for (`com.microsoft.cur`, `public.avis`), so `PictureInfo.type` was
+nil, and the code fell back to `.png` or the style's format instead of saying it didn't know.
+Fix: `store` keeps the bytes only when their type has a file extension, and otherwise writes a lossless PNG;
+`convert` never returns the original bytes of such a type.
+Rule: Never fill an unknown type with a default: name a file after what its bytes are, or convert them to the
+type the name says.
+
 ## 2026-12-09 Trimming black bars ate a logo's clear margins
 
 Symptom: `trimmingDarkBorders()` cropped the transparent margins off a logo or any picture with clear edges, as if
