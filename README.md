@@ -16,7 +16,7 @@ macOS 14 or iOS 17 or later.
 SwiftPM (`Package.swift`):
 
 ```swift
-.package(url: "https://github.com/matguitarist/PictureKit", from: "0.2.0"),
+.package(url: "https://github.com/matguitarist/PictureKit", from: "0.3.0"),
 // in the app target:
 .product(name: "PictureKitUI", package: "PictureKit"),
 // in a Kit target with no SwiftUI:
@@ -29,7 +29,7 @@ XcodeGen (`project.yml`):
 packages:
   PictureKit:
     url: https://github.com/matguitarist/PictureKit
-    from: 0.2.0
+    from: 0.3.0
 targets:
   App:
     dependencies:
