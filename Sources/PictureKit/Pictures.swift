@@ -179,17 +179,52 @@ public enum Pictures {
 
     /// A picture already decoded (from the camera, the pasteboard, a drawing) in `style`. `orientation` is its EXIF
     /// orientation, 1 when it's upright already: a camera's picture is often stored sideways.
+    /// Always converted: there are no original bytes to keep. Drawn once into a bitmap of the final size, turned and
+    /// scaled on the way, then encoded.
     public static func convert(_ image: CGImage, orientation: Int = 1, to style: PictureStyle) throws -> ConvertedPicture {
-        let output = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(output as CFMutableData, UTType.tiff.identifier as CFString, 1, nil) else {
-            throw PictureError.unreadable
+        let (w, h) = (image.width, image.height)
+        guard w > 0, h > 0 else { throw PictureError.unreadable }
+        guard w * h <= largestPixels else { throw PictureError.tooLarge }
+        let orientation = (1...8).contains(orientation) ? orientation : 1
+        // Upright size: EXIF 5 to 8 swap the sides.
+        let (uprightWidth, uprightHeight) = orientation >= 5 ? (h, w) : (w, h)
+        let longSide = max(w, h)
+        let scale = Double(min(style.longSide ?? longSide, longSide)) / Double(longSide)
+        let width = max(1, Int((Double(uprightWidth) * scale).rounded()))
+        let height = max(1, Int((Double(uprightHeight) * scale).rounded()))
+
+        let opaque = [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
+        let bitmapInfo = (opaque ? CGImageAlphaInfo.noneSkipLast : .premultipliedLast).rawValue
+        // In color, which also keeps HEIC from writing gray with transparency all clear; in the picture's own
+        // color space when it's RGB, so a Display P3 photo stays P3.
+        let own = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil }
+        guard let context = own.flatMap({ CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                                    space: $0, bitmapInfo: bitmapInfo) })
+                ?? CGColorSpace(name: CGColorSpace.sRGB).flatMap({ CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                                                             bytesPerRow: 0, space: $0, bitmapInfo: bitmapInfo) })
+        else { throw PictureError.unreadable }
+        context.interpolationQuality = .high
+        context.scaleBy(x: CGFloat(width) / CGFloat(uprightWidth), y: CGFloat(height) / CGFloat(uprightHeight))
+        context.concatenate(upright(orientation, width: CGFloat(w), height: CGFloat(h)))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        guard let drawn = context.makeImage(),
+              let encoded = encode(drawn, as: style.format, quality: style.quality) else { throw PictureError.unreadable }
+        return ConvertedPicture(data: encoded, width: width, height: height, type: style.format.type, converted: true)
+    }
+
+    /// What turns a `width` × `height` picture stored with an EXIF orientation upright, in Core Graphics' coordinates
+    /// (origin at the bottom left).
+    static func upright(_ orientation: Int, width w: CGFloat, height h: CGFloat) -> CGAffineTransform {
+        switch orientation {
+        case 2: CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: w, ty: 0)     // mirrored
+        case 3: CGAffineTransform(a: -1, b: 0, c: 0, d: -1, tx: w, ty: h)    // upside down
+        case 4: CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: h)     // mirrored upside down
+        case 5: CGAffineTransform(a: 0, b: -1, c: -1, d: 0, tx: h, ty: w)    // transposed
+        case 6: CGAffineTransform(a: 0, b: -1, c: 1, d: 0, tx: 0, ty: w)     // turned a quarter clockwise
+        case 7: CGAffineTransform(a: 0, b: 1, c: 1, d: 0, tx: 0, ty: 0)      // transversed
+        case 8: CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: h, ty: 0)     // turned a quarter counterclockwise
+        default: .identity
         }
-        CGImageDestinationAddImage(destination, image, [kCGImagePropertyOrientation: orientation] as CFDictionary)
-        guard CGImageDestinationFinalize(destination) else { throw PictureError.unreadable }
-        var forced = style
-        // A TIFF is never the smaller one to keep.
-        forced.onlyWhenSmaller = false
-        return try convert(output as Data, to: forced)
     }
 
     /// Encodes a decoded picture. Nil when ImageIO can't write it.
