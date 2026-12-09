@@ -51,6 +51,8 @@ compresses a picture twice: one already in the style comes back unchanged. An an
 too (`Pictures.isAnimated`), since converting keeps one frame.
 
 A picture already decoded, from the camera or the pasteboard: `Pictures.convert(cgImage, orientation: 6, to: .photo)`.
+It is drawn once at its final size, turned upright on the way, in its own RGB color space (sRGB for anything else),
+and always converted.
 
 ## Store a picture
 
@@ -58,6 +60,8 @@ A picture already decoded, from the camera or the pasteboard: `Pictures.convert(
 import PictureKit
 
 // A downloaded cover: Covers/<id>.heic, or .png when HEIC wouldn't be smaller. An older cover in another format goes.
+// With style: nil the bytes are kept as they are, named for their real type; a type with no file extension of its
+// own (a Windows cursor) is written as a lossless PNG instead.
 let file = try PictureFile.store(data, at: coversFolder.appending(path: id.uuidString), style: .cover, replaced: .delete)
 
 // Later, whatever its format:
@@ -83,8 +87,8 @@ for pdf in manuals where ScannedPDF.isWorthShrinking(pdf) {
 }
 ```
 
-A PDF with text in it (fonts on a page, inherited from the page tree or in a form it draws: a schematic, a datasheet, a scan with a searchable text layer) is never worth
-shrinking unless you pass `allowText: true`: redrawn as pictures, its text couldn't be searched. A file that can't be
+A PDF with text in it (fonts on a page, inherited from the page tree or in a form the page draws: a schematic, a
+datasheet, a scan with a searchable text layer) is never worth shrinking unless you pass `allowText: true`: redrawn as pictures, its text couldn't be searched. A file that can't be
 read, has a password (it would come out as white pages, or lose its limits), didn't get smaller or couldn't be
 put in place is marked, so it isn't tried again. The shrunk file takes the original's place with `replaceItemAt`, so it
 keeps its creation date, and the original is let go only once the new one is there.
@@ -108,7 +112,7 @@ AsyncPicture(.file(coverURL), contentMode: .fill) {
 // A picture inside an archive, read only when shown:
 AsyncPicture(.data(id: "\(archive.path)#\(path)") { try picture.data() }, maxPixels: 400)
 
-// With black bars trimmed, cached apart:
+// With black bars trimmed (clear edges are kept), cached apart:
 AsyncPicture(.file(screenshot).applying("trimmed") { $0.trimmingDarkBorders() }, contentMode: .fill)
 ```
 
@@ -128,7 +132,8 @@ AsyncPicture(.file(box), alignment: .bottom) {
 await PictureCache.shared.prefetch(sources, .longSide(512))
 ```
 
-When a file is replaced at the same path, call `PictureCache.shared.forget(.file(url))`: it forgets every size and
+When a file is replaced at the same path, call `PictureCache.shared.forget(url)` (the same as `forget(.file(url))`;
+pass any other `PictureSource` the same way): it forgets every size and
 every picture made from it with `applying`, and every view showing them loads them again. A decode of it still under
 way then is never cached, so the old picture can't come back. The same picture asked for by many views at once is
 decoded once, and the cache lets go of what it knew about pictures it evicted.

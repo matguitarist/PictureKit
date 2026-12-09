@@ -87,3 +87,19 @@ private final class Gate: @unchecked Sendable {
     cache.removeAll()
     #expect(cache.trackedKeyCount == 0)
 }
+
+@Test func forgettingAFileByItsURLForgetsEveryPictureMadeFromIt() async throws {
+    let folder = Samples.folder()
+    let file = folder.appending(path: "cover.png")
+    try Samples.encode(Samples.letterboxed(width: 400, height: 200, bar: 40), .png).write(to: file)
+    let cache = PictureCache()
+    let plain = PictureSource.file(file)
+    let trimmed = plain.applying("trimmed") { $0.trimmingDarkBorders() }
+    await cache.prefetch([plain, trimmed], .longSide(400))
+    _ = await cache.image(plain, .filling(width: 200, height: 200))
+    // The same file named another way, as an app may hold it.
+    cache.forget(folder.appending(path: "./cover.png"))
+    #expect(cache.cached(plain, maxPixels: 400) == nil && cache.cached(trimmed, maxPixels: 400) == nil)
+    #expect(cache.cached(plain, .filling(width: 200, height: 200)) == nil)
+    #expect(cache.trackedKeyCount == 0)
+}

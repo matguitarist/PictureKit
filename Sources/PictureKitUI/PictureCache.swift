@@ -86,6 +86,12 @@ public final class PictureCache: @unchecked Sendable {
         Task { @MainActor in ids.forEach(PictureRevisions.shared.bump) }
     }
 
+    /// Forgets the picture file at `url`, as `forget(.file(url))`: every size, and every picture made from it with
+    /// `applying`. Call it after replacing a file at the same path.
+    public func forget(_ url: URL) {
+        forget(.file(url))
+    }
+
     public func removeAll() {
         lock.withLock {
             loading.removeAll()

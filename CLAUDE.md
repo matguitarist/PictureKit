@@ -16,8 +16,8 @@ Shared rules for how every project is laid out and named:
     `isWorthCompressing`, the "checked" mark).
   - `ScannedPDF`: shrinks heavy scanned PDFs.
   - `CGImage.trimmingDarkBorders()`.
-- `Sources/PictureKitUI/` `PictureSource`, `PictureCache`, `PictureRevisions`, `AsyncPicture`. No strings: an
-  app gives its own placeholder.
+- `Sources/PictureKitUI/` `PictureSource`, `PictureCache` (`forget` a source or a file URL), `PictureRevisions`,
+  `AsyncPicture`. No strings: an app gives its own placeholder.
 - `Tests/PictureKitTests/` Swift Testing. Samples are drawn in code; no fixture files.
 
 ## Rules
