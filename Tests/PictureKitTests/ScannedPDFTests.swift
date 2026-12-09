@@ -132,3 +132,22 @@ private let helvetica = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
     #expect(CGPDFDocument(url as CFURL)?.numberOfPages == 1)
     #expect(!ScannedPDF.hasText(url))
 }
+
+@Test func everyPageOfALongScanIsRedrawnAtItsOwnSize() throws {
+    let url = Samples.folder().appending(path: "manual.pdf")
+    let sizes = [CGSize(width: 612, height: 792), CGSize(width: 842, height: 595), CGSize(width: 612, height: 792)]
+    let context = CGContext(url as CFURL, mediaBox: nil, nil)!
+    for size in sizes {
+        var box = CGRect(origin: .zero, size: size)
+        context.beginPage(mediaBox: &box)
+        context.draw(Samples.photo(width: Int(size.width) * 3, height: Int(size.height) * 3), in: box)
+        context.endPage()
+    }
+    context.closePDF()
+    #expect(ScannedPDF.shrink(url, original: .delete))
+    let document = try #require(CGPDFDocument(url as CFURL))
+    #expect(document.numberOfPages == sizes.count)
+    for (index, size) in sizes.enumerated() {
+        #expect(document.page(at: index + 1)?.getBoxRect(.mediaBox).size == size)
+    }
+}

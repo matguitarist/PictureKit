@@ -122,28 +122,36 @@ public enum ScannedPDF {
               let sRGB = CGColorSpace(name: CGColorSpace.sRGB) else { return false }
         let scale = dpi / 72
         for number in 1...document.numberOfPages {
-            // Turned pages would need their rotation redone; leave those be.
-            guard let page = document.page(at: number), page.rotationAngle == 0 else { return false }
-            let box = page.getBoxRect(.mediaBox)
-            let (width, height) = (Int(box.width * scale), Int(box.height * scale))
-            guard width > 0, height > 0,
-                  let bitmap = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                                         space: sRGB, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
-            bitmap.setFillColor(CGColor(gray: 1, alpha: 1))
-            bitmap.fill(CGRect(x: 0, y: 0, width: width, height: height))
-            bitmap.scaleBy(x: scale, y: scale)
-            bitmap.translateBy(x: -box.minX, y: -box.minY)
-            bitmap.drawPDFPage(page)
-            guard let rendered = bitmap.makeImage(),
-                  let jpeg = Pictures.encode(rendered, as: .jpeg, quality: quality),
-                  let provider = CGDataProvider(data: jpeg as CFData),
-                  let image = CGImage(jpegDataProviderSource: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return false }
-            var pageBox = CGRect(origin: .zero, size: box.size)
-            output.beginPage(mediaBox: &pageBox)
-            output.draw(image, in: pageBox)
-            output.endPage()
+            // Each page's bitmap, JPEG and image let go before the next: a long manual otherwise piles them all up.
+            let drawn = autoreleasepool { drawPage(number, of: document, into: output, scale: scale, space: sRGB, quality: quality) }
+            guard drawn else { return false }
         }
         output.closePDF()
+        return true
+    }
+
+    private static func drawPage(_ number: Int, of document: CGPDFDocument, into output: CGContext, scale: Double,
+                                 space sRGB: CGColorSpace, quality: Double) -> Bool {
+        // Turned pages would need their rotation redone; leave those be.
+        guard let page = document.page(at: number), page.rotationAngle == 0 else { return false }
+        let box = page.getBoxRect(.mediaBox)
+        let (width, height) = (Int(box.width * scale), Int(box.height * scale))
+        guard width > 0, height > 0,
+              let bitmap = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                     space: sRGB, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+        bitmap.setFillColor(CGColor(gray: 1, alpha: 1))
+        bitmap.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        bitmap.scaleBy(x: scale, y: scale)
+        bitmap.translateBy(x: -box.minX, y: -box.minY)
+        bitmap.drawPDFPage(page)
+        guard let rendered = bitmap.makeImage(),
+              let jpeg = Pictures.encode(rendered, as: .jpeg, quality: quality),
+              let provider = CGDataProvider(data: jpeg as CFData),
+              let image = CGImage(jpegDataProviderSource: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return false }
+        var pageBox = CGRect(origin: .zero, size: box.size)
+        output.beginPage(mediaBox: &pageBox)
+        output.draw(image, in: pageBox)
+        output.endPage()
         return true
     }
 
