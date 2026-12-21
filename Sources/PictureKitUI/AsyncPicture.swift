@@ -51,7 +51,7 @@ public struct AsyncPicture<Placeholder: View, Missing: View>: View {
 
     public var body: some View {
         GeometryReader { proxy in
-            let request = source.map { Request(source: $0, target: target(for: proxy.size), revision: PictureRevisions.shared.revision(of: $0.id)) }
+            let request = source.map { Request(source: $0, target: target(for: proxy.size), revision: revision(of: $0)) }
             Group {
                 if let request, let image = image(for: request) {
                     Image(decorative: image, scale: 1)
@@ -66,7 +66,7 @@ public struct AsyncPicture<Placeholder: View, Missing: View>: View {
                 }
             }
             .task(id: request) {
-                guard let request, request.target.longSide > 0, image(for: request) == nil else { return }
+                guard let request, request.target.longSide > 0, exactImage(for: request) == nil else { return }
                 let image = await cache.image(request.source, request.target)
                 guard !Task.isCancelled else { return }
                 if let image { loaded = Loaded(request: request, image: image) } else { failed = request }
@@ -74,16 +74,33 @@ public struct AsyncPicture<Placeholder: View, Missing: View>: View {
         }
     }
 
-    private func target(for size: CGSize) -> PictureTarget {
-        if let maxPixels { return .longSide(maxPixels) }
-        let (width, height) = (Int((size.width * displayScale).rounded(.up)), Int((size.height * displayScale).rounded(.up)))
-        return contentMode == .fill ? .filling(width: width, height: height) : .longSide(max(width, height))
+    private func revision(of source: PictureSource) -> Int {
+        let base = PictureRevisions.shared.revision(of: source.baseID)
+        return source.id == source.baseID ? base : base &+ PictureRevisions.shared.revision(of: source.id)
     }
 
-    /// This view's own load for this request, else what the cache has: never the previous picture of a reused cell.
-    private func image(for request: Request) -> CGImage? {
+    private func target(for size: CGSize) -> PictureTarget {
+        if let maxPixels { return maxPixels > 0 ? .longSide(maxPixels).stepped : .longSide(0) }
+        let (width, height) = (Int((size.width * displayScale).rounded(.up)), Int((size.height * displayScale).rounded(.up)))
+        guard width > 0, height > 0 else { return .longSide(0) }
+        let raw: PictureTarget = contentMode == .fill ? .filling(width: width, height: height) : .longSide(max(width, height))
+        return raw.stepped
+    }
+
+    /// The decoded picture for this exact request (same source, revision, and stepped target).
+    private func exactImage(for request: Request) -> CGImage? {
         if let loaded, loaded.request == request { return loaded.image }
         return cache.cached(request.source, request.target)
+    }
+
+    /// What to draw now: the exact size when ready, else the previously decoded size of the same picture while a
+    /// resize decodes the new size — never the previous picture of a reused cell.
+    private func image(for request: Request) -> CGImage? {
+        if let exact = exactImage(for: request) { return exact }
+        if let loaded, loaded.request.source == request.source, loaded.request.revision == request.revision {
+            return loaded.image
+        }
+        return nil
     }
 }
 

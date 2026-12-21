@@ -6,9 +6,10 @@ extension CGImage {
     /// transparent margins stay. Itself when there are none.
     public func trimmingDarkBorders() -> CGImage {
         let (w, h) = (width, height)
+        let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         guard w > 8, h > 8,
               let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+                                      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
               let data = context.data else { return self }
         context.draw(self, in: CGRect(x: 0, y: 0, width: w, height: h))
         let pixels = data.bindMemory(to: UInt8.self, capacity: w * h * 4)
@@ -21,9 +22,26 @@ extension CGImage {
             guard alpha >= 128 else { return false }
             return (0..<3).allSatisfy { Int(pixels[i + $0]) * 255 < 28 * alpha }
         }
-        // A line counts as a bar when nearly all of it is dark, allowing a stray pixel or two of noise.
-        func columnIsBar(_ x: Int) -> Bool { (0..<h).count { isDark(x, $0) } >= h * 98 / 100 }
-        func rowIsBar(_ y: Int) -> Bool { (0..<w).count { isDark($0, y) } >= w * 98 / 100 }
+        // A line counts as a bar when nearly all of it is dark, allowing a stray pixel or two of noise;
+        // bail as soon as too many pixels aren't dark.
+        let maxBrightInColumn = h - (h * 98 / 100)
+        func columnIsBar(_ x: Int) -> Bool {
+            var bright = 0
+            for y in 0..<h where !isDark(x, y) {
+                bright += 1
+                if bright > maxBrightInColumn { return false }
+            }
+            return true
+        }
+        let maxBrightInRow = w - (w * 98 / 100)
+        func rowIsBar(_ y: Int) -> Bool {
+            var bright = 0
+            for x in 0..<w where !isDark(x, y) {
+                bright += 1
+                if bright > maxBrightInRow { return false }
+            }
+            return true
+        }
 
         var (left, right, top, bottom) = (0, w - 1, 0, h - 1)
         while left < w / 5, columnIsBar(left) { left += 1 }

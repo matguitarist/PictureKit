@@ -1,5 +1,19 @@
 # Fix log
 
+## 2026-12-21 Resizing AsyncPicture flashed and restarted tasks on every pixel
+
+Symptom: dragging a zoom slider or resizing a window containing `AsyncPicture` cancelled and restarted its `.task(id:)` on every 1 pt size change, and flashed the placeholder whenever crossing a 256 px cache step.
+Cause: `AsyncPicture.target(for:)` stored unstepped pixel dimensions in `Request`, and `image(for:)` required an exact `Request` match instead of keeping the previously decoded size of the same picture while the new step decoded.
+Fix: `target(for:)` returns `.stepped` targets; `image(for:)` keeps showing the previous size of the same `source` and `revision` until the new size lands.
+Rule: A view whose cache rounds sizes to steps must step the request ID itself, and keep the previous size of the same item on screen while a resize decodes.
+
+## 2026-12-21 Rotated pages stopped ScannedPDF from shrinking a manual
+
+Symptom: `ScannedPDF.shrink` aborted and marked the file as checked if any page had a non-zero `/Rotate` angle (common for landscape fold-out pages in manuals).
+Cause: `drawPage` rejected `page.rotationAngle != 0`.
+Fix: `drawPage` swaps page dimensions for 90°/270° and uses `page.getDrawingTransform(.mediaBox, rect:, rotate: 0, preserveAspectRatio: true)`, while preserving PDF Title/Author/Subject metadata.
+Rule: Use `CGPDFPage.getDrawingTransform` instead of manual scale+translate so page rotation and non-zero origins work automatically.
+
 ## 2026-12-09 A cursor was stored as a .png that wasn't one
 
 Symptom: `PictureFile.store(data, at:, style: nil)` of a Windows cursor (.cur) wrote its bytes as `<id>.png`;

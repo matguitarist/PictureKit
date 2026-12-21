@@ -99,18 +99,24 @@ public enum PictureFile {
         defer { try? FileManager.default.removeItem(at: temporary) }
         try picture.data.write(to: temporary)
         try replaced.replace(destination, with: temporary)
-        for old in existing(base: base) where old.pathExtension != destination.pathExtension { replaced.apply(to: old) }
+        for old in existing(base: base) where old.pathExtension.lowercased() != destination.pathExtension.lowercased() { replaced.apply(to: old) }
         return destination
     }
 
     /// Copies the picture at `url` to `base`, converted to `style`. A file that isn't a picture (a video, a PDF) is
-    /// copied as it is, with its own extension.
+    /// copied as it is, with its own extension, without reading it into memory.
     @discardableResult
     public static func copy(_ url: URL, to base: URL, style: PictureStyle?, replaced: Disposal = .trash) throws -> URL {
-        let data = try Data(contentsOf: url, options: .mappedIfSafe)
-        if Pictures.info(data) != nil { return try store(data, at: base, style: style, replaced: replaced) }
+        if Pictures.info(at: url) != nil {
+            if let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size > Pictures.largestFile {
+                throw PictureError.tooLarge
+            }
+            let data = try Data(contentsOf: url, options: .mappedIfSafe)
+            return try store(data, at: base, style: style, replaced: replaced)
+        }
         try FileManager.default.createDirectory(at: base.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let destination = base.appendingPathExtension(url.pathExtension.lowercased())
+        let ext = url.pathExtension.lowercased()
+        let destination = ext.isEmpty ? base : base.appendingPathExtension(ext)
         let temporary = Disposal.temporary(beside: destination)
         defer { try? FileManager.default.removeItem(at: temporary) }
         try FileManager.default.copyItem(at: url, to: temporary)
@@ -133,6 +139,10 @@ public enum PictureFile {
     /// tried again.
     @discardableResult
     public static func compress(_ url: URL, to style: PictureStyle, original: Disposal = .trash) -> URL? {
+        if let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size > Pictures.largestFile {
+            mark(url)
+            return nil
+        }
         guard let data = try? Data(contentsOf: url) else { return nil }
         guard let picture = try? Pictures.convert(data, to: style), picture.converted else {
             mark(url)

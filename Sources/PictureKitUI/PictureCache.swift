@@ -65,9 +65,20 @@ public final class PictureCache: @unchecked Sendable {
     }
 
     /// Decodes pictures ahead of time, such as the first screen of a grid before a snapshot.
+    /// Bounded to the machine's core count so a large list doesn't spike memory.
     public func prefetch(_ sources: [PictureSource], _ target: PictureTarget) async {
+        let limit = max(2, ProcessInfo.processInfo.activeProcessorCount)
         await withTaskGroup(of: Void.self) { group in
-            for source in sources { group.addTask { _ = await self.image(source, target, priority: .utility) } }
+            var next = sources.makeIterator()
+            for _ in 0..<limit {
+                guard let source = next.next() else { break }
+                group.addTask { _ = await self.image(source, target, priority: .utility) }
+            }
+            while await group.next() != nil {
+                if let source = next.next() {
+                    group.addTask { _ = await self.image(source, target, priority: .utility) }
+                }
+            }
         }
     }
 

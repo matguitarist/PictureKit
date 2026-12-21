@@ -117,8 +117,11 @@ public enum ScannedPDF {
     }
 
     static func redraw(_ document: CGPDFDocument, to destination: URL, dpi: Double, quality: Double) -> Bool {
-        let info = [kCGPDFContextCreator: creator] as CFDictionary
-        guard let output = CGContext(destination as CFURL, mediaBox: nil, info),
+        var info: [CFString: Any] = [kCGPDFContextCreator: creator]
+        if let title = infoString("Title", of: document) { info[kCGPDFContextTitle] = title }
+        if let author = infoString("Author", of: document) { info[kCGPDFContextAuthor] = author }
+        if let subject = infoString("Subject", of: document) { info[kCGPDFContextSubject] = subject }
+        guard let output = CGContext(destination as CFURL, mediaBox: nil, info as CFDictionary),
               let sRGB = CGColorSpace(name: CGColorSpace.sRGB) else { return false }
         let scale = dpi / 72
         for number in 1...document.numberOfPages {
@@ -132,32 +135,35 @@ public enum ScannedPDF {
 
     private static func drawPage(_ number: Int, of document: CGPDFDocument, into output: CGContext, scale: Double,
                                  space sRGB: CGColorSpace, quality: Double) -> Bool {
-        // Turned pages would need their rotation redone; leave those be.
-        guard let page = document.page(at: number), page.rotationAngle == 0 else { return false }
+        guard let page = document.page(at: number) else { return false }
         let box = page.getBoxRect(.mediaBox)
-        let (width, height) = (Int(box.width * scale), Int(box.height * scale))
-        guard width > 0, height > 0,
+        let angle = ((page.rotationAngle % 360) + 360) % 360
+        let pageSize = (angle == 90 || angle == 270) ? CGSize(width: box.height, height: box.width) : box.size
+        let (width, height) = (Int((pageSize.width * scale).rounded()), Int((pageSize.height * scale).rounded()))
+        guard width > 0, height > 0, width <= Pictures.largestPixels / height,
               let bitmap = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                      space: sRGB, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
         bitmap.setFillColor(CGColor(gray: 1, alpha: 1))
         bitmap.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        bitmap.scaleBy(x: scale, y: scale)
-        bitmap.translateBy(x: -box.minX, y: -box.minY)
+        bitmap.concatenate(page.getDrawingTransform(.mediaBox, rect: CGRect(x: 0, y: 0, width: width, height: height),
+                                                    rotate: 0, preserveAspectRatio: true))
         bitmap.drawPDFPage(page)
         guard let rendered = bitmap.makeImage(),
               let jpeg = Pictures.encode(rendered, as: .jpeg, quality: quality),
               let provider = CGDataProvider(data: jpeg as CFData),
               let image = CGImage(jpegDataProviderSource: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return false }
-        var pageBox = CGRect(origin: .zero, size: box.size)
+        var pageBox = CGRect(origin: .zero, size: pageSize)
         output.beginPage(mediaBox: &pageBox)
         output.draw(image, in: pageBox)
         output.endPage()
         return true
     }
 
-    static func creator(of document: CGPDFDocument) -> String? {
+    static func creator(of document: CGPDFDocument) -> String? { infoString("Creator", of: document) }
+
+    private static func infoString(_ key: String, of document: CGPDFDocument) -> String? {
         var value: CGPDFStringRef?
-        guard let info = document.info, CGPDFDictionaryGetString(info, "Creator", &value), let value else { return nil }
+        guard let info = document.info, CGPDFDictionaryGetString(info, key, &value), let value else { return nil }
         return CGPDFStringCopyTextString(value) as String?
     }
 }
