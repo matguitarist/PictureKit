@@ -93,71 +93,98 @@ public enum Pictures {
 
     // MARK: Thumbnails
 
-    /// The picture decoded at most `maxPixels` on its longest side, turned upright. Nil when it can't be read.
+    /// The picture decoded at most `maxPixels` on its longest side, turned upright. Nil when it can't be read
+    /// or exceeds `largestFile` / `largestPixels`.
     public static func thumbnail(at url: URL, maxPixels: Int) -> CGImage? {
-        CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
+        guard maxPixels > 0, fileSizeWithinLimit(url) else { return nil }
+        return CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
             .flatMap { thumbnail($0, maxPixels: maxPixels) }
     }
 
     public static func thumbnail(of data: Data, maxPixels: Int) -> CGImage? {
-        CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary)
+        guard maxPixels > 0, data.count <= largestFile else { return nil }
+        return CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary)
             .flatMap { thumbnail($0, maxPixels: maxPixels) }
     }
 
     /// The picture decoded just big enough to fill `width` × `height` pixels when cropped, as a cell drawn with
     /// `.fill` needs: a wide picture in a square tile is decoded by its short side, so the crop stays sharp.
     public static func thumbnail(at url: URL, filling width: Int, _ height: Int) -> CGImage? {
-        CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
+        guard width > 0, height > 0, fileSizeWithinLimit(url) else { return nil }
+        return CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
             .flatMap { thumbnail($0, filling: width, height) }
     }
 
     public static func thumbnail(of data: Data, filling width: Int, _ height: Int) -> CGImage? {
-        CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary)
+        guard width > 0, height > 0, data.count <= largestFile else { return nil }
+        return CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary)
             .flatMap { thumbnail($0, filling: width, height) }
     }
 
     public static func thumbnail(_ source: CGImageSource, filling width: Int, _ height: Int) -> CGImage? {
-        guard let info = info(source) else { return nil }
+        guard width > 0, height > 0, let info = info(source), info.width <= largestPixels / info.height else { return nil }
         let (w, h) = (info.uprightWidth, info.uprightHeight)
         let scale = min(1, max(Double(width) / Double(w), Double(height) / Double(h)))
-        return thumbnail(source, maxPixels: Int((Double(max(w, h)) * scale).rounded(.up)))
+        return thumbnail(source, maxPixels: max(1, Int((Double(max(w, h)) * scale).rounded(.up))))
     }
 
     /// Whether a picture is empty: every pixel clear (a logo that failed to render, an empty frame). Nil when it
-    /// can't be read.
+    /// can't be read or exceeds `largestFile` / `largestPixels`.
     public static func isBlank(_ data: Data) -> Bool? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
-              let info = info(source) else { return nil }
-        if !info.hasAlpha { return false }
-        return thumbnail(source, maxPixels: 64).map(isBlank)
+        guard data.count <= largestFile,
+              let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else {
+            return nil
+        }
+        return isBlank(source)
     }
 
     public static func isBlank(at url: URL) -> Bool? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
-              let info = info(source) else { return nil }
-        if !info.hasAlpha { return false }
-        return thumbnail(source, maxPixels: 64).map(isBlank)
+        guard fileSizeWithinLimit(url),
+              let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else {
+            return nil
+        }
+        return isBlank(source)
     }
 
-    static func isBlank(_ image: CGImage) -> Bool {
+    private static func isBlank(_ source: CGImageSource) -> Bool? {
+        guard let info = info(source), info.width <= largestPixels / info.height else { return nil }
+        if !info.hasAlpha { return false }
+        // Lossy alpha (HEIC, WebP) can leave alpha 1–8 on a clear image; lossless formats are strictly 0.
+        let isLossyAlpha = info.type.map { $0.conforms(to: .heic) || $0.conforms(to: .webP) } ?? false
+        let threshold: UInt8 = isLossyAlpha ? 8 : 0
+        // Sample at up to 512 px so small opaque details on large transparent canvases aren't averaged away.
+        return thumbnail(source, maxPixels: min(info.longSide, 512)).map { isBlank($0, threshold: threshold) }
+    }
+
+    static func isBlank(_ image: CGImage, threshold: UInt8 = 8) -> Bool {
         if [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo) { return false }
         let (w, h) = (image.width, image.height)
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+        guard w > 0, h > 0, w <= largestPixels / h,
+              let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
               let data = context.data else { return false }
         context.clear(CGRect(x: 0, y: 0, width: w, height: h))
         context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
         let pixels = data.bindMemory(to: UInt8.self, capacity: w * h * 4)
-        return !(0..<(w * h)).contains { pixels[$0 * 4 + 3] > 8 }
+        for index in stride(from: 3, to: w * h * 4, by: 4) {
+            if pixels[index] > threshold { return false }
+        }
+        return true
     }
 
     public static func thumbnail(_ source: CGImageSource, maxPixels: Int) -> CGImage? {
+        guard maxPixels > 0, let info = info(source), info.width <= largestPixels / info.height else { return nil }
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
-                                        kCGImageSourceThumbnailMaxPixelSize: max(1, maxPixels),
+                                        kCGImageSourceThumbnailMaxPixelSize: maxPixels,
                                         kCGImageSourceCreateThumbnailWithTransform: true,
                                         kCGImageSourceShouldCacheImmediately: true]
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+
+    private static func fileSizeWithinLimit(_ url: URL) -> Bool {
+        guard let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize else { return true }
+        return size <= largestFile
     }
 
     // MARK: Converting
@@ -165,9 +192,21 @@ public enum Pictures {
     /// The picture in `style`: scaled down to its long side, turned upright, encoded in its format. The original bytes
     /// come back unchanged when they already match the style, or, with `onlyWhenSmaller`, when converting wouldn't
     /// make them smaller, as long as their type has a file extension (a Windows cursor is always converted). Throws
-    /// for data that isn't a picture, or one too big to decode safely.
+    /// for data that isn't a picture, an invalid `longSide <= 0`, or one too big to decode safely.
     public static func convert(_ data: Data, to style: PictureStyle) throws -> ConvertedPicture {
+        try convert(data, to: style, checkCancellation: {})
+    }
+
+    /// Async version of `convert(_:to:)` that runs off the caller's actor and checks for task cancellation.
+    public static func convertAsync(_ data: Data, to style: PictureStyle) async throws -> ConvertedPicture {
+        try Task.checkCancellation()
+        return try convert(data, to: style, checkCancellation: { try Task.checkCancellation() })
+    }
+
+    private static func convert(_ data: Data, to style: PictureStyle, checkCancellation: () throws -> Void) throws -> ConvertedPicture {
+        if let longSide = style.longSide, longSide <= 0 { throw PictureError.unreadable }
         guard data.count <= largestFile else { throw PictureError.tooLarge }
+        try checkCancellation()
         guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
               let info = info(source) else { throw PictureError.unreadable }
         guard info.width <= largestPixels / info.height else { throw PictureError.tooLarge }
@@ -176,14 +215,20 @@ public enum Pictures {
         let original = info.type.flatMap { hasFileExtension($0) ? $0 : nil }.map {
             ConvertedPicture(data: data, width: info.width, height: info.height, type: $0, converted: false)
         }
-        if fits, isAlready(info, data: data, in: style), let original { return original }
+        if fits, isAlready(info, source: source, data: data, in: style), let original { return original }
         // Converting keeps one frame: a moving GIF or PNG stays as it is.
         if isAnimated(source), let original { return original }
 
+        try checkCancellation()
         let side = min(style.longSide ?? info.longSide, info.longSide)
-        guard let decoded = thumbnail(source, maxPixels: side),
-              let prepared = prepare(decoded, for: style.format),
-              let encoded = encode(prepared, as: style.format, quality: style.quality) else { throw PictureError.unreadable }
+        guard let decoded = thumbnail(source, maxPixels: side) else { throw PictureError.unreadable }
+        try checkCancellation()
+        guard let prepared = prepare(decoded, for: style.format) else { throw PictureError.unreadable }
+        try checkCancellation()
+        guard let encoded = encode(prepared, as: style.format, quality: style.quality, recordQuality: true) else {
+            throw PictureError.unreadable
+        }
+        try checkCancellation()
         if style.onlyWhenSmaller, fits, encoded.count >= data.count, let original { return original }
         return ConvertedPicture(data: encoded, width: prepared.width, height: prepared.height, type: style.format.type, converted: true)
     }
@@ -192,10 +237,27 @@ public enum Pictures {
     /// UTType doesn't know.
     static func hasFileExtension(_ type: UTType) -> Bool { type.preferredFilenameExtension != nil }
 
-    /// Already in the style's format, and, for a lossy one, light enough to have been compressed: it isn't done twice.
-    private static func isAlready(_ info: PictureInfo, data: Data, in style: PictureStyle) -> Bool {
+    private static let metadataNamespace = "https://matguitarist.com/picturekit/1.0/"
+    private static let metadataPrefix = "picturekit"
+    private static let qualityPath = "picturekit:quality"
+
+    private static func encodedQuality(of source: CGImageSource) -> Double? {
+        guard let metadata = CGImageSourceCopyMetadataAtIndex(source, 0, nil),
+              let raw = CGImageMetadataCopyStringValueWithPath(metadata, nil, qualityPath as CFString) as String? else {
+            return nil
+        }
+        return Double(raw)
+    }
+
+    /// Already in the style's format, and, for a lossy one, either already encoded at the same quality or
+    /// (when `onlyWhenSmaller`) light enough to have been compressed: it isn't done twice.
+    private static func isAlready(_ info: PictureInfo, source: CGImageSource, data: Data, in style: PictureStyle) -> Bool {
         guard info.type?.conforms(to: style.format.type) == true else { return false }
         guard style.format.isLossy else { return true }
+        if let recorded = encodedQuality(of: source), abs(recorded - style.quality) < 0.005 {
+            return true
+        }
+        guard style.onlyWhenSmaller else { return false }
         // A compressed photo is well under a byte a pixel (plus a few KB of container overhead for tiny pictures);
         // a HEIC saved at full quality isn't.
         return Double(data.count) <= Double(info.width) * Double(info.height) * 0.5 + 4096
@@ -206,9 +268,21 @@ public enum Pictures {
     /// Always converted: there are no original bytes to keep. Drawn once into a bitmap of the final size, turned and
     /// scaled on the way, then encoded.
     public static func convert(_ image: CGImage, orientation: Int = 1, to style: PictureStyle) throws -> ConvertedPicture {
+        try convert(image, orientation: orientation, to: style, checkCancellation: {})
+    }
+
+    /// Async version of `convert(_:orientation:to:)` that runs off the caller's actor and checks for task cancellation.
+    public static func convertAsync(_ image: CGImage, orientation: Int = 1, to style: PictureStyle) async throws -> ConvertedPicture {
+        try Task.checkCancellation()
+        return try convert(image, orientation: orientation, to: style, checkCancellation: { try Task.checkCancellation() })
+    }
+
+    private static func convert(_ image: CGImage, orientation: Int, to style: PictureStyle, checkCancellation: () throws -> Void) throws -> ConvertedPicture {
+        if let longSide = style.longSide, longSide <= 0 { throw PictureError.unreadable }
         let (w, h) = (image.width, image.height)
         guard w > 0, h > 0 else { throw PictureError.unreadable }
         guard w <= largestPixels / h else { throw PictureError.tooLarge }
+        try checkCancellation()
         let orientation = (1...8).contains(orientation) ? orientation : 1
         // Upright size: EXIF 5 to 8 swap the sides.
         let (uprightWidth, uprightHeight) = orientation >= 5 ? (h, w) : (w, h)
@@ -218,15 +292,9 @@ public enum Pictures {
         let height = max(1, Int((Double(uprightHeight) * scale).rounded()))
 
         let opaque = [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo) || style.format == .jpeg
-        let bitmapInfo = (opaque ? CGImageAlphaInfo.noneSkipLast : .premultipliedLast).rawValue
-        // In color, which also keeps HEIC from writing gray with transparency all clear; in the picture's own
-        // color space when it's RGB, so a Display P3 photo stays P3.
-        let own = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil }
-        guard let context = own.flatMap({ CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                                                    space: $0, bitmapInfo: bitmapInfo) })
-                ?? CGColorSpace(name: CGColorSpace.sRGB).flatMap({ CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
-                                                                             bytesPerRow: 0, space: $0, bitmapInfo: bitmapInfo) })
-        else { throw PictureError.unreadable }
+        guard let context = makeRGBContext(width: width, height: height, colorSpace: image.colorSpace, opaque: opaque) else {
+            throw PictureError.unreadable
+        }
         if style.format == .jpeg && ![.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo) {
             context.setFillColor(CGColor(gray: 1, alpha: 1))
             context.fill(CGRect(x: 0, y: 0, width: width, height: height))
@@ -235,8 +303,12 @@ public enum Pictures {
         context.scaleBy(x: CGFloat(width) / CGFloat(uprightWidth), y: CGFloat(height) / CGFloat(uprightHeight))
         context.concatenate(upright(orientation, width: CGFloat(w), height: CGFloat(h)))
         context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        try checkCancellation()
         guard let drawn = context.makeImage(),
-              let encoded = encode(drawn, as: style.format, quality: style.quality) else { throw PictureError.unreadable }
+              let encoded = encode(drawn, as: style.format, quality: style.quality, recordQuality: true) else {
+            throw PictureError.unreadable
+        }
+        try checkCancellation()
         return ConvertedPicture(data: encoded, width: width, height: height, type: style.format.type, converted: true)
     }
 
@@ -257,30 +329,91 @@ public enum Pictures {
 
     /// Encodes a decoded picture. Nil when ImageIO can't write it.
     public static func encode(_ image: CGImage, as format: PictureStyle.Format, quality: Double = 0.8) -> Data? {
+        encode(image, as: format, quality: quality, recordQuality: false)
+    }
+
+    static func encode(_ image: CGImage, as format: PictureStyle.Format, quality: Double, recordQuality: Bool) -> Data? {
         let output = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(output as CFMutableData, format.type.identifier as CFString, 1, nil) else {
             return nil
         }
         let options: [CFString: Any] = format.isLossy ? [kCGImageDestinationLossyCompressionQuality: quality] : [:]
-        CGImageDestinationAddImage(destination, image, options as CFDictionary)
+        if recordQuality && format.isLossy, let metadata = qualityMetadata(quality) {
+            CGImageDestinationAddImageAndMetadata(destination, image, metadata, options as CFDictionary)
+        } else {
+            CGImageDestinationAddImage(destination, image, options as CFDictionary)
+        }
         guard CGImageDestinationFinalize(destination) else { return nil }
         return output as Data
     }
 
-    /// Prepares a decoded picture for `format`: grayscale redrawn in color (HEIC written from gray with transparency
-    /// comes out all clear, as with Steam's Hollow Knight logo in Attic), and transparency flattened onto white for JPEG.
+    private static func qualityMetadata(_ quality: Double) -> CGImageMetadata? {
+        let metadata = CGImageMetadataCreateMutable()
+        guard CGImageMetadataRegisterNamespaceForPrefix(metadata, metadataNamespace as CFString, metadataPrefix as CFString, nil) else { return nil }
+        let formatted = String(format: "%.3f", quality) as CFString
+        guard CGImageMetadataSetValueWithPath(metadata, nil, qualityPath as CFString, formatted) else { return nil }
+        return metadata
+    }
+
+    /// Whether a color space uses extended range, HDR transfer function, or linear gamma —
+    /// none of which should be passed directly to an 8-bpc integer CGContext.
+    static func isLinearOrExtended(_ space: CGColorSpace) -> Bool {
+        if CGColorSpaceUsesExtendedRange(space) || CGColorSpaceUsesITUR_2100TF(space) { return true }
+        guard let name = space.name else { return false }
+        return name == CGColorSpace.linearSRGB
+            || name == CGColorSpace.linearDisplayP3
+            || name == CGColorSpace.genericRGBLinear
+    }
+
+    /// An 8-bpc-safe RGB color space matching `colorSpace`'s gamut (Display P3 for wide-gamut RGB,
+    /// preserving standard RGB spaces like sRGB/Display P3, sRGB for non-RGB or fallback).
+    static func outputColorSpace(for colorSpace: CGColorSpace?) -> CGColorSpace {
+        if let space = colorSpace, space.model == .rgb {
+            if isLinearOrExtended(space) {
+                if space.isWideGamutRGB, let p3 = CGColorSpace(name: CGColorSpace.displayP3) { return p3 }
+                if let sRGB = CGColorSpace(name: CGColorSpace.sRGB) { return sRGB }
+            }
+            return space
+        }
+        return CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+    }
+
+    /// Creates an 8-bpc integer RGB CGContext for `colorSpace`, falling back to Display P3 / sRGB
+    /// if CoreGraphics refuses an exotic RGB profile.
+    static func makeRGBContext(width: Int, height: Int, colorSpace: CGColorSpace?, opaque: Bool) -> CGContext? {
+        let bitmapInfo = (opaque ? CGImageAlphaInfo.noneSkipLast : .premultipliedLast).rawValue
+        let primary = outputColorSpace(for: colorSpace)
+        if let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                   space: primary, bitmapInfo: bitmapInfo) {
+            return context
+        }
+        if colorSpace?.isWideGamutRGB == true,
+           let p3 = CGColorSpace(name: CGColorSpace.displayP3),
+           let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                   space: p3, bitmapInfo: bitmapInfo) {
+            return context
+        }
+        guard let sRGB = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        return CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                         space: sRGB, bitmapInfo: bitmapInfo)
+    }
+
+    /// Prepares a decoded picture for `format`: non-RGB color spaces (grayscale, CMYK, indexed, Lab, …)
+    /// and extended/linear/HDR or >8-bpc/float RGB are redrawn into an 8-bpc RGB context (HEIC fails on CMYK
+    /// and writes gray with transparency all clear, as with Steam's Hollow Knight logo in Attic), and
+    /// transparency is flattened onto white for JPEG.
     static func prepare(_ image: CGImage, for format: PictureStyle.Format) -> CGImage? {
         let hasAlpha = ![.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
         let flatten = format == .jpeg && hasAlpha
-        let monochrome = image.colorSpace?.model == .monochrome
-        guard flatten || monochrome else { return image }
+        let nonRGB = image.colorSpace?.model != .rgb
+        let needsBitOrSpaceConversion = (image.colorSpace.map(isLinearOrExtended) ?? false)
+            || image.bitsPerComponent > 8
+            || image.bitmapInfo.contains(.floatComponents)
+        guard flatten || nonRGB || needsBitOrSpaceConversion else { return image }
         let opaque = !hasAlpha || flatten
-        let bitmapInfo = (opaque ? CGImageAlphaInfo.noneSkipLast : .premultipliedLast).rawValue
-        let space = (!monochrome ? image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } : nil)
-            ?? CGColorSpace(name: CGColorSpace.sRGB)
-        guard let space,
-              let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: space, bitmapInfo: bitmapInfo) else { return nil }
+        guard let context = makeRGBContext(width: image.width, height: image.height, colorSpace: image.colorSpace, opaque: opaque) else {
+            return nil
+        }
         if flatten {
             context.setFillColor(CGColor(gray: 1, alpha: 1))
             context.fill(CGRect(x: 0, y: 0, width: image.width, height: image.height))

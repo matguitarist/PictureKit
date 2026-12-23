@@ -87,27 +87,54 @@ public enum ScannedPDF {
     @discardableResult
     public static func shrink(_ url: URL, dpi: Double = 150, quality: Double = 0.7, keepBelow: Double = 0.6,
                               original: Disposal = .trash) -> Bool {
+        (try? shrinkImpl(url, dpi: dpi, quality: quality, keepBelow: keepBelow, original: original,
+                         progress: nil, checkCancellation: {})) ?? false
+    }
+
+    /// Async, cancellable version of `shrink`: checks `Task.checkCancellation()` before each page and reports
+    /// `(completedPages, totalPages)` to `progress` as pages are redrawn. Throws `CancellationError` if cancelled,
+    /// leaving the original PDF untouched and unmarked.
+    @discardableResult
+    public static func shrinkAsync(_ url: URL, dpi: Double = 150, quality: Double = 0.7, keepBelow: Double = 0.6,
+                                   original: Disposal = .trash,
+                                   progress: (@Sendable (Int, Int) -> Void)? = nil) async throws -> Bool {
+        try Task.checkCancellation()
+        return try shrinkImpl(url, dpi: dpi, quality: quality, keepBelow: keepBelow, original: original,
+                              progress: progress, checkCancellation: { try Task.checkCancellation() })
+    }
+
+    private static func shrinkImpl(_ url: URL, dpi: Double, quality: Double, keepBelow: Double,
+                                   original: Disposal, progress: (@Sendable (Int, Int) -> Void)?,
+                                   checkCancellation: () throws -> Void) throws -> Bool {
+        try checkCancellation()
         let fileManager = FileManager.default
         guard let document = CGPDFDocument(url as CFURL), !document.isEncrypted, document.numberOfPages > 0,
               let before = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize else {
             if fileManager.fileExists(atPath: url.path) { PictureFile.mark(url, attribute: checkedAttribute) }
             return false
         }
+        let kept = url.deletingPathExtension().appendingPathExtension("original.pdf")
+        if original == .keep && fileManager.fileExists(atPath: kept.path) {
+            return false
+        }
         let temporary = url.deletingLastPathComponent().appending(path: ".\(UUID().uuidString).pdf")
         defer { try? fileManager.removeItem(at: temporary) }
-        guard redraw(document, to: temporary, dpi: dpi, quality: quality),
+        guard try redraw(document, to: temporary, dpi: dpi, quality: quality,
+                         progress: progress, checkCancellation: checkCancellation),
               let after = (try? temporary.resourceValues(forKeys: [.fileSizeKey]))?.fileSize,
               Double(after) <= Double(before) * keepBelow else {
             PictureFile.mark(url, attribute: checkedAttribute)
             return false
         }
+        try checkCancellation()
         // Swapped in whole: the original is let go only once the new file is in its place.
         let replaced: Bool
         if original == .keep {
-            let kept = url.deletingPathExtension().appendingPathExtension("original.pdf")
-            replaced = !fileManager.fileExists(atPath: kept.path)
-                && (try? fileManager.replaceItemAt(url, withItemAt: temporary, backupItemName: kept.lastPathComponent,
-                                                  options: .withoutDeletingBackupItem)) != nil
+            if fileManager.fileExists(atPath: kept.path) {
+                return false
+            }
+            replaced = (try? fileManager.replaceItemAt(url, withItemAt: temporary, backupItemName: kept.lastPathComponent,
+                                                       options: .withoutDeletingBackupItem)) != nil
         } else {
             replaced = (try? original.replace(url, with: temporary)) != nil
         }
@@ -116,27 +143,34 @@ public enum ScannedPDF {
         return replaced
     }
 
-    static func redraw(_ document: CGPDFDocument, to destination: URL, dpi: Double, quality: Double) -> Bool {
+    static func redraw(_ document: CGPDFDocument, to destination: URL, dpi: Double, quality: Double,
+                       progress: (@Sendable (Int, Int) -> Void)? = nil,
+                       checkCancellation: () throws -> Void = {}) throws -> Bool {
         var info: [CFString: Any] = [kCGPDFContextCreator: creator]
         if let title = infoString("Title", of: document) { info[kCGPDFContextTitle] = title }
         if let author = infoString("Author", of: document) { info[kCGPDFContextAuthor] = author }
         if let subject = infoString("Subject", of: document) { info[kCGPDFContextSubject] = subject }
         guard let output = CGContext(destination as CFURL, mediaBox: nil, info as CFDictionary),
               let sRGB = CGColorSpace(name: CGColorSpace.sRGB) else { return false }
+        defer { output.closePDF() }
         let scale = dpi / 72
-        for number in 1...document.numberOfPages {
+        let total = document.numberOfPages
+        for number in 1...total {
+            try checkCancellation()
             // Each page's bitmap, JPEG and image let go before the next: a long manual otherwise piles them all up.
             let drawn = autoreleasepool { drawPage(number, of: document, into: output, scale: scale, space: sRGB, quality: quality) }
             guard drawn else { return false }
+            progress?(number, total)
         }
-        output.closePDF()
         return true
     }
 
     private static func drawPage(_ number: Int, of document: CGPDFDocument, into output: CGContext, scale: Double,
                                  space sRGB: CGColorSpace, quality: Double) -> Bool {
         guard let page = document.page(at: number) else { return false }
-        let box = page.getBoxRect(.mediaBox)
+        let crop = page.getBoxRect(.cropBox)
+        let media = page.getBoxRect(.mediaBox)
+        let (pdfBox, box): (CGPDFBox, CGRect) = (crop.width > 0 && crop.height > 0) ? (.cropBox, crop) : (.mediaBox, media)
         let angle = ((page.rotationAngle % 360) + 360) % 360
         let pageSize = (angle == 90 || angle == 270) ? CGSize(width: box.height, height: box.width) : box.size
         let (width, height) = (Int((pageSize.width * scale).rounded()), Int((pageSize.height * scale).rounded()))
@@ -145,7 +179,7 @@ public enum ScannedPDF {
                                      space: sRGB, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
         bitmap.setFillColor(CGColor(gray: 1, alpha: 1))
         bitmap.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        bitmap.concatenate(page.getDrawingTransform(.mediaBox, rect: CGRect(x: 0, y: 0, width: width, height: height),
+        bitmap.concatenate(page.getDrawingTransform(pdfBox, rect: CGRect(x: 0, y: 0, width: width, height: height),
                                                     rotate: 0, preserveAspectRatio: true))
         bitmap.drawPDFPage(page)
         guard let rendered = bitmap.makeImage(),

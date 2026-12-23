@@ -121,6 +121,9 @@ public enum PictureFile {
         defer { try? FileManager.default.removeItem(at: temporary) }
         try FileManager.default.copyItem(at: url, to: temporary)
         try replaced.replace(destination, with: temporary)
+        for old in existing(base: base) where old.pathExtension.lowercased() != destination.pathExtension.lowercased() {
+            replaced.apply(to: old)
+        }
         return destination
     }
 
@@ -143,7 +146,7 @@ public enum PictureFile {
             mark(url)
             return nil
         }
-        guard let data = try? Data(contentsOf: url) else { return nil }
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
         guard let picture = try? Pictures.convert(data, to: style), picture.converted else {
             mark(url)
             return nil

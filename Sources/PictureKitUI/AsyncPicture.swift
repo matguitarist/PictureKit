@@ -23,6 +23,12 @@ public struct AsyncPicture<Placeholder: View, Missing: View>: View {
     @Environment(\.displayScale) private var displayScale
     @State private var loaded: Loaded?
     @State private var failed: Request?
+    @State private var pinnedRevisions = PinnedRevisions()
+
+    private final class PinnedRevisions {
+        var base: PictureRevisions.Box?
+        var derived: PictureRevisions.Box?
+    }
 
     private struct Request: Hashable {
         var source: PictureSource
@@ -75,8 +81,15 @@ public struct AsyncPicture<Placeholder: View, Missing: View>: View {
     }
 
     private func revision(of source: PictureSource) -> Int {
-        let base = PictureRevisions.shared.revision(of: source.baseID)
-        return source.id == source.baseID ? base : base &+ PictureRevisions.shared.revision(of: source.id)
+        let base = PictureRevisions.shared.observe(source.baseID)
+        pinnedRevisions.base = base.box
+        if source.id == source.baseID {
+            pinnedRevisions.derived = nil
+            return base.revision
+        }
+        let derived = PictureRevisions.shared.observe(source.id)
+        pinnedRevisions.derived = derived.box
+        return base.revision &+ derived.revision
     }
 
     private func target(for size: CGSize) -> PictureTarget {
