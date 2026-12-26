@@ -9,18 +9,20 @@ public enum Disposal: Sendable, Hashable {
     /// Left where it is.
     case keep
 
-    private static let trashTurn = NSLock()
-
     /// Moves `url` to the Trash and returns where it is there. When two threads make a process's first moves at the same
     /// moment, macOS refuses one ("Directory not found") though the file is there, so moves take turns here. An app that
     /// also moves its own files to the Trash calls this instead of `trashItem`, to share the turn.
+    ///
+    /// The lock is on `FileManager.default` because ArchiveKit (0.4.1 or later) takes its turn there too, and neither kit
+    /// knows the other: a lock of our own wouldn't stop its moves.
     @discardableResult
     public static func moveToTrash(_ url: URL) throws -> URL {
-        try trashTurn.withLock {
-            var inTrash: NSURL?
-            try FileManager.default.trashItem(at: url, resultingItemURL: &inTrash)
-            return inTrash as URL? ?? url
-        }
+        let turn = FileManager.default
+        objc_sync_enter(turn)
+        defer { objc_sync_exit(turn) }
+        var inTrash: NSURL?
+        try turn.trashItem(at: url, resultingItemURL: &inTrash)
+        return inTrash as URL? ?? url
     }
 
     func apply(to url: URL) {

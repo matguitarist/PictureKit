@@ -28,6 +28,27 @@ struct TrashTests {
         }
     }
 
+    /// ArchiveKit locks `FileManager.default` too: a move here waits for one there.
+    @Test func aMoveWaitsForAnotherKitsMove() throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "TrashTests-\(UUID().uuidString).txt")
+        try Data("x".utf8).write(to: file)
+        let started = DispatchSemaphore(value: 0), done = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var inTrash: URL?
+        objc_sync_enter(FileManager.default)
+        Thread.detachNewThread {
+            started.signal()
+            inTrash = try? Disposal.moveToTrash(file)
+            done.signal()
+        }
+        started.wait()
+        usleep(200_000)
+        let waited = FileManager.default.fileExists(atPath: file.path)
+        objc_sync_exit(FileManager.default)
+        done.wait()
+        #expect(waited)
+        try FileManager.default.removeItem(at: #require(inTrash))
+    }
+
     @Test func movingToTheTrashSaysWhereTheFileWentOrThrows() throws {
         let file = FileManager.default.temporaryDirectory.appending(path: "TrashTests-\(UUID().uuidString).txt")
         try Data("x".utf8).write(to: file)
