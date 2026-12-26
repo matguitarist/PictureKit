@@ -1,5 +1,12 @@
 # Fix log
 
+## 2026-12-26 A replaced picture could still miss the Trash in an app that also uses ArchiveKit
+
+Symptom: none seen yet; a probe with one lock per kit lost 10 moves to the Trash in 100 runs, one shared lock lost none.
+Cause: 0.5.1's lock was the kit's own, so ArchiveKit's moves didn't wait for it (see the entry below).
+Fix: `Disposal.moveToTrash` locks `FileManager.default`, as ArchiveKit 0.4.1 does.
+Rule: Kits that don't know each other share a turn through an object of the system's, never a lock of their own.
+
 ## 2026-12-26 A replaced picture sometimes stayed beside the new one
 
 Symptom: with pictures replaced on several threads, an old file now and then stayed as "<name> (replaced)" instead of going to the Trash (10 runs in 100 of the new test).
