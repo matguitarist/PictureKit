@@ -9,9 +9,23 @@ public enum Disposal: Sendable, Hashable {
     /// Left where it is.
     case keep
 
+    private static let trashTurn = NSLock()
+
+    /// Moves `url` to the Trash and returns where it is there. When two threads make a process's first moves at the same
+    /// moment, macOS refuses one ("Directory not found") though the file is there, so moves take turns here. An app that
+    /// also moves its own files to the Trash calls this instead of `trashItem`, to share the turn.
+    @discardableResult
+    public static func moveToTrash(_ url: URL) throws -> URL {
+        try trashTurn.withLock {
+            var inTrash: NSURL?
+            try FileManager.default.trashItem(at: url, resultingItemURL: &inTrash)
+            return inTrash as URL? ?? url
+        }
+    }
+
     func apply(to url: URL) {
         switch self {
-        case .trash: try? FileManager.default.trashItem(at: url, resultingItemURL: nil)
+        case .trash: _ = try? Self.moveToTrash(url)
         case .delete: try? FileManager.default.removeItem(at: url)
         case .keep: break
         }
@@ -35,7 +49,7 @@ public enum Disposal: Sendable, Hashable {
         _ = try fileManager.replaceItemAt(url, withItemAt: replacement, backupItemName: backup.lastPathComponent,
                                           options: .withoutDeletingBackupItem)
         // Should the Trash refuse it, it stays beside the new file: nothing the person put there is ever deleted.
-        try? fileManager.trashItem(at: backup, resultingItemURL: nil)
+        _ = try? Self.moveToTrash(backup)
     }
 
     /// `name.ext` in `folder`, or `name 2.ext`, `name 3.ext`… the first not taken.
