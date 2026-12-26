@@ -16,7 +16,7 @@ macOS 14 or iOS 17 or later.
 SwiftPM (`Package.swift`):
 
 ```swift
-.package(url: "https://github.com/matguitarist/PictureKit", from: "0.5.0"),
+.package(url: "https://github.com/matguitarist/PictureKit", from: "0.5.1"),
 // in the app target:
 .product(name: "PictureKitUI", package: "PictureKit"),
 // in a Kit target with no SwiftUI:
@@ -29,7 +29,7 @@ XcodeGen (`project.yml`):
 packages:
   PictureKit:
     url: https://github.com/matguitarist/PictureKit
-    from: 0.4.0
+    from: 0.5.1
 targets:
   App:
     dependencies:
@@ -73,6 +73,10 @@ let photo = try Pictures.convert(pasted, to: .photo)   // photo.data, photo.widt
 
 The new file is written in full before anything at `base` goes, so a store that fails (a full disk, a locked file)
 leaves the older picture where it was. One trashed in the same format is in the Trash as "<id> (replaced)".
+
+macOS can refuse one of two first moves to the Trash made at the same moment, so the kit's moves take turns. When your
+app also moves its own files there, use `try Disposal.moveToTrash(url)` rather than `trashItem`, to take turns with them;
+it returns where the file is in the Trash.
 
 Call these off the main thread for anything bigger than an icon.
 

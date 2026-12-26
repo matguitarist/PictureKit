@@ -1,5 +1,12 @@
 # Fix log
 
+## 2026-12-26 A replaced picture sometimes stayed beside the new one
+
+Symptom: with pictures replaced on several threads, an old file now and then stayed as "<name> (replaced)" instead of going to the Trash (10 runs in 100 of the new test).
+Cause: when two threads make a process's first moves to the Trash at the same moment, macOS refuses one of them (`NSCocoaErrorDomain 512`, underlying `dirNFErr -120`), though the file is there.
+Fix: `Disposal.moveToTrash` lets one move through at a time. It is public, so an app's own moves take turns with the kit's.
+Rule: Move files to the Trash through one function that takes turns, shared by the app and its kits; two separate locks don't protect each other.
+
 ## 2026-12-21 Resizing AsyncPicture flashed and restarted tasks on every pixel
 
 Symptom: dragging a zoom slider or resizing a window containing `AsyncPicture` cancelled and restarted its `.task(id:)` on every 1 pt size change, and flashed the placeholder whenever crossing a 256 px cache step.
